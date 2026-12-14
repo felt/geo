@@ -39,19 +39,34 @@ defmodule Geo.JSON.Encoder do
   Takes a Geometry and returns a map representing the GeoJSON.
   """
   @spec encode!(Geo.geometry()) :: map()
-  def encode!(geom, opts \\ [])
+  def encode!(geom, opts \\ []) do
+    cond do
+      not Keyword.get(opts, :feature, false) ->
+        rfc7946 = Keyword.get(opts, :rfc7946, Application.get_env(:geo, :rfc7946, false))
+        encode_geometry!(geom, rfc7946)
 
-  def encode!(geom, []) do
+      match?(%GeometryCollection{}, geom) ->
+        encode_feature_collection!(geom, opts)
+
+      true ->
+        encode_feature!(geom, opts)
+    end
+  end
+
+  defp encode_geometry!(geom, rfc7946) do
     case geom do
       %GeometryCollection{geometries: geometries, srid: srid, properties: properties} ->
-        %{"type" => "GeometryCollection", "geometries" => Enum.map(geometries, &encode!(&1))}
-        |> add_crs(srid)
+        %{
+          "type" => "GeometryCollection",
+          "geometries" => Enum.map(geometries, &encode_geometry!(&1, rfc7946))
+        }
+        |> add_crs(srid, rfc7946)
         |> add_properties(properties)
 
       _ ->
         geom
         |> do_encode()
-        |> add_crs(geom.srid)
+        |> add_crs(geom.srid, rfc7946)
         |> add_properties(geom.properties)
     end
   end
@@ -74,12 +89,12 @@ defmodule Geo.JSON.Encoder do
   #    https://tools.ietf.org/html/rfc7946#section-4
   #    https://tools.ietf.org/html/rfc7946#section-6.1
   #
-  def encode!(%GeometryCollection{geometries: gs, properties: ps}, feature: true) do
-    ps = Enum.reduce(ps, %{}, &properties_reduce/2)
+  defp encode_feature_collection!(%GeometryCollection{geometries: gs, properties: ps}, opts) do
+    ps = Enum.reduce(ps, Keyword.get(opts, :properties, %{}), &properties_reduce/2)
 
     %{
       "type" => "FeatureCollection",
-      "features" => Enum.map(gs, &encode!(&1, feature: true, properties: ps))
+      "features" => Enum.map(gs, &encode_feature!(&1, properties: ps))
     }
   end
 
@@ -93,23 +108,19 @@ defmodule Geo.JSON.Encoder do
   #    https://tools.ietf.org/html/rfc7946#section-3.2
   #    https://tools.ietf.org/html/rfc7946#section-4
   #
-  def encode!(geom, opts) do
-    if Keyword.get(opts, :feature, false) do
-      ps =
-        Enum.reduce(
-          geom.properties,
-          Keyword.get(opts, :properties, %{}),
-          &properties_reduce/2
-        )
+  defp encode_feature!(geom, opts) do
+    ps =
+      Enum.reduce(
+        geom.properties,
+        Keyword.get(opts, :properties, %{}),
+        &properties_reduce/2
+      )
 
-      %{
-        "type" => "Feature",
-        "properties" => ps,
-        "geometry" => do_encode(geom)
-      }
-    else
-      encode!(geom)
-    end
+    %{
+      "type" => "Feature",
+      "properties" => ps,
+      "geometry" => do_encode(geom)
+    }
   end
 
   defp properties_reduce({k, v}, m) when is_atom(k), do: Map.put(m, Atom.to_string(k), v)
@@ -252,11 +263,16 @@ defmodule Geo.JSON.Encoder do
     raise EncodeError, message: "Unable to encode given value: #{inspect(data)}"
   end
 
-  defp add_crs(map, nil) do
+  defp add_crs(map, nil, _rfc7946) do
     map
   end
 
-  defp add_crs(map, srid) do
+  # RFC 7946 removed the "crs" member (4)
+  defp add_crs(map, _srid, true) do
+    map
+  end
+
+  defp add_crs(map, srid, _rfc7946) do
     Map.put(map, "crs", %{"type" => "name", "properties" => %{"name" => "EPSG:#{srid}"}})
   end
 

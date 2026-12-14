@@ -695,6 +695,51 @@ defmodule Geo.JSON.Test do
     assert(Geo.JSON.encode!(gc, feature: true) == expected)
   end
 
+  test "Collection to GeoJSON FeatureCollection map with other options" do
+    gc = %Geo.GeometryCollection{geometries: [%Geo.Point{coordinates: {100.0, 0.0}}]}
+
+    expected = %{
+      "type" => "FeatureCollection",
+      "features" => [
+        %{
+          "type" => "Feature",
+          "properties" => %{"hi" => "there"},
+          "geometry" => %{"type" => "Point", "coordinates" => [100.0, 0.0]}
+        }
+      ]
+    }
+
+    assert(
+      Geo.JSON.encode!(gc, feature: true, properties: %{"hi" => "there"}, rfc7946: true) ==
+        expected
+    )
+  end
+
+  test "Point with SRID to GeoJson without crs when rfc7946: true" do
+    geom = %Geo.Point{coordinates: {100.0, 0.0}, srid: 4326}
+
+    assert(
+      Geo.JSON.encode!(geom, rfc7946: true) == %{
+        "type" => "Point",
+        "coordinates" => [100.0, 0.0]
+      }
+    )
+  end
+
+  test "GeometryCollection with SRID to GeoJson without crs when rfc7946: true" do
+    geom = %Geo.GeometryCollection{
+      geometries: [%Geo.Point{coordinates: {100.0, 0.0}, srid: 4269}],
+      srid: 4269
+    }
+
+    expected = %{
+      "type" => "GeometryCollection",
+      "geometries" => [%{"type" => "Point", "coordinates" => [100.0, 0.0]}]
+    }
+
+    assert(Geo.JSON.encode!(geom, rfc7946: true) == expected)
+  end
+
   test "Decode Feature with GeometryCollection geometry" do
     # Similar to response from https://api.weather.gov/zones/county/FLC017
     json = """
